@@ -113,6 +113,37 @@ its root turn and kills the workers it spawned — measured, not assumed.
   timeout.
 - **One board per location.** Two swarms in one directory would share a roster.
 
+## TUI
+
+The CLI half (`tui.tsx`) reads the board over RPC and draws it in the terminal:
+
+- **Sidebar card** (`sidebar.content`): head, title, live counts, and up to four
+  members with state and unread — only while a swarm exists.
+- **Prompt footer** (`prompt.footer.status`): `SWARM 3 1w 2s #12`.
+- **Board route** (opens from the palette: *Swarm: open board*): roster on the
+  left, feed on the right, and the selected post below them, wrapped.
+- Palette also carries *Swarm: stop workers* and *Swarm: refresh board*.
+- A toast fires when a worker posts something addressed to `@coordinator` or `@all`.
+
+Keys inside the board route:
+
+| Key | Action |
+|---|---|
+| `j` / `k` | next / previous member |
+| `h` / `l` | older / newer post |
+| `r` | refresh |
+| `s` | stop the swarm (asks first) |
+| `esc` | back |
+
+Two ways in, on purpose. The primary path is RPC (`listSwarm`, plus `state` and
+`posting` events). When the plugin RPC route is unreachable — a version skew
+between the SDK a plugin was built against and the running server makes
+`/api/rpc/*` answer 400 for every plugin, `handoff` included — the TUI falls back
+to reading `board.jsonl` and `members.json` from the location and watching the
+file, so the card still shows the real swarm instead of an empty one. The server
+is still the only side that knows which members are mid-turn; the fallback shows
+those as `idle` or `waiting` and says nothing it cannot know.
+
 ## Working on it
 
 ```bash

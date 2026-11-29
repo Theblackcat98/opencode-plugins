@@ -50,6 +50,8 @@ import {
 	type WakeMode,
 } from "./board.js"
 import { coordinatorPlaybook, statusText, wakeText, workerGuide } from "./prompts.js"
+import { Swarm } from "./rpc.js"
+import { buildSnapshot, type SwarmPostView, type SwarmSnapshot } from "./view.js"
 
 /* ------------------------------------------------------------------ config */
 
@@ -224,6 +226,27 @@ export default Plugin.define({
 				.catch((error) => log.warn(`could not record the board pointer: ${describe(error)}`))
 		}
 
+		/* ------------------------------------------------------------ the view */
+
+		// The TUI half renders whatever this produces. `busy` is the only thing
+		// the board cannot tell it: whether a member is mid-turn right now.
+		const snapshot = (): SwarmSnapshot =>
+			buildSnapshot({ roster: board.roster(), posts: board.posts(), busy, limit: 40 })
+
+		let emitState: (value: SwarmSnapshot) => Promise<void> = async () => undefined
+		let emitPost: (value: SwarmPostView) => Promise<void> = async () => undefined
+		let pendingState: ReturnType<typeof setTimeout> | undefined
+
+		/** Coalesce: a burst of posts must not become a burst of RPC frames. */
+		const broadcast = (post?: SwarmPostView): void => {
+			if (post) void emitPost(post).catch((error) => log.warn(`posting emit failed: ${describe(error)}`))
+			if (pendingState) return
+			pendingState = setTimeout(() => {
+				pendingState = undefined
+				void emitState(snapshot()).catch((error) => log.warn(`state emit failed: ${describe(error)}`))
+			}, 120)
+		}
+
 		const memberOf = (sessionID: string | undefined): string | undefined => {
 			if (!sessionID) return undefined
 			const known = memberBySession.get(sessionID)
@@ -259,6 +282,7 @@ export default Plugin.define({
 				await ctx.session.synthetic({ sessionID, text, description: reason, metadata: { source: "swarm", member: name } })
 				board.log(`wake ${name} (${reason})`)
 				board.unpark(name)
+				broadcast()
 				return true
 			} catch (error) {
 				board.log(`wake-error ${name} ${describe(error)}`)
@@ -302,9 +326,10 @@ export default Plugin.define({
 				description: `Swarm: ${task.slice(0, 60)}`,
 				metadata: { source: "swarm", role: COORDINATOR },
 			})
+			broadcast()
 		}
 
-		const stopSwarm = async (sessionID: string): Promise<string> => {
+		const stopSwarm = async (sessionID: string): Promise<string[]> => {
 			const roster = board.roster()
 			const killed: string[] = []
 			for (const [name, member] of Object.entries(roster.members)) {
@@ -321,7 +346,8 @@ export default Plugin.define({
 				killed.push(name)
 			}
 			board.log(`stop coordinator=${sessionID} killed=${killed.join(",") || "none"}`)
-			return killed.length ? `killed ${killed.join(", ")}` : "no live workers to kill"
+			broadcast()
+			return killed
 		}
 
 		/* ---------------------------------------------------------------- add */
@@ -421,6 +447,7 @@ export default Plugin.define({
 
 				added.push(name)
 			}
+			broadcast()
 
 			const head = board.head()
 			return [
@@ -458,7 +485,8 @@ export default Plugin.define({
 				description: "Kill every worker in this swarm and report what was killed. The coordinator session stays alive.",
 				input: { type: "object", properties: {}, additionalProperties: false },
 				async execute(_input, toolCtx) {
-					return { content: await stopSwarm(String(toolCtx.sessionID)) }
+					const killed = await stopSwarm(String(toolCtx.sessionID))
+					return { content: killed.length ? `killed ${killed.join(", ")}` : "no live workers to kill" }
 				},
 			})
 
@@ -487,6 +515,13 @@ export default Plugin.define({
 					const message = board.post(me, text, channel)
 					// Pump immediately: a post may be the thing another agent is waiting on.
 					void pump(me)
+					broadcast({
+						seq: message.seq,
+						agent: me,
+						text,
+						time: message.time,
+						...(message.channel ? { channel: message.channel } : {}),
+					})
 					const where = channel !== MAIN_CHANNEL ? ` in #${channel}` : ""
 					return { content: `posted #${message.seq} as ${me}${where}` }
 				},
@@ -627,6 +662,7 @@ export default Plugin.define({
 					if (action === "title") {
 						const title = asString(args.title) ?? ""
 						board.setTitle(title)
+						broadcast()
 						return { content: `swarm title set to "${title}"` }
 					}
 
@@ -653,6 +689,7 @@ export default Plugin.define({
 							})
 							killed.push(candidate)
 						}
+						broadcast()
 						return { content: killed.length ? `killed ${killed.join(", ")}` : `nothing killed: those workers belong to another member` }
 					}
 
@@ -672,11 +709,14 @@ export default Plugin.define({
 						board.updateMember(name, (m) => {
 							m.model = want
 						})
+						broadcast()
 						return { content: `${name} now runs on ${want} (conversation kept)` }
 					}
 
 					if (action === "channel") {
-						return { content: channelOp(me, asString(args.op) ?? "list", args) }
+						const result = channelOp(me, asString(args.op) ?? "list", args)
+						broadcast()
+						return { content: result }
 					}
 
 					if (action === "add") return { content: await addWorker(me, args) }
@@ -734,6 +774,28 @@ export default Plugin.define({
 			return `${target} ${op}d ${name ? `#${name}` : "channels"}`
 		}
 
+		/* ---------------------------------------------------------------- rpc */
+
+		// The TUI half reads through this: one snapshot for recovery, one stop
+		// for a wedged swarm. Emits are best-effort — a terminal that is not
+		// attached must never make the board fail.
+		const registration = await ctx.rpc.register(Swarm, {
+			listSwarm: async () => ({ snapshot: snapshot() }),
+			stopSwarm: async () => {
+				const names = await stopSwarm(board.roster().members[COORDINATOR]?.session_id ?? "rpc")
+				return { killed: names.length, names }
+			},
+		})
+
+		emitState = async (value) => {
+			await registration.events.emit("state", value as never)
+		}
+		emitPost = async (value) => {
+			await registration.events.emit("posting", value as never)
+		}
+		// A swarm may already exist when the server (re)loads.
+		void emitState(snapshot()).catch(() => undefined)
+
 		/* ------------------------------------------------------------ command */
 
 		await ctx.command.transform((editor) => {
@@ -760,9 +822,10 @@ export default Plugin.define({
 					}
 
 					if (/^stop$/i.test(args)) {
+						const killed = await stopSwarm(sessionID)
 						await ctx.session.synthetic({
 							sessionID,
-							text: await stopSwarm(sessionID),
+							text: killed.length ? `killed ${killed.join(", ")}` : "no live workers to kill",
 							description: "Swarm stopped",
 							metadata: { source: "swarm" },
 						})
@@ -815,6 +878,7 @@ export default Plugin.define({
 					member.wait_since = Date.now()
 					member.wake_mode = member.wake_mode ?? "mentions"
 				})
+				broadcast()
 				void pump(name).catch((error) => board.log(`pump-error ${describe(error)}`))
 			}
 		})().catch((error) => board.log(`event-loop-stopped ${describe(error)}`))

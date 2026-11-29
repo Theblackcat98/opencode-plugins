@@ -225,23 +225,7 @@ export class Board {
 	/* ---------------------------------------------------------------- files */
 
 	posts(): SwarmMessage[] {
-		let raw = ""
-		try {
-			raw = readFileSync(this.messagesPath, "utf8")
-		} catch {
-			return []
-		}
-		const out: SwarmMessage[] = []
-		for (const line of raw.split("\n")) {
-			if (!line.trim()) continue
-			try {
-				const parsed: unknown = JSON.parse(line)
-				if (isMessage(parsed)) out.push(parsed)
-			} catch {
-				// A torn last line after a crash: skip it, keep the rest.
-			}
-		}
-		return out
+		return readPostsFile(this.messagesPath)
 	}
 
 	head(): number {
@@ -251,13 +235,7 @@ export class Board {
 	}
 
 	roster(): Roster {
-		try {
-			const parsed: unknown = JSON.parse(readFileSync(this.rosterPath, "utf8"))
-			if (isRoster(parsed)) return parsed
-		} catch {
-			// Fall through to an empty roster rather than throw in an event handler.
-		}
-		return emptyRoster()
+		return readRosterFile(this.rosterPath)
 	}
 
 	writeRoster(roster: Roster): void {
@@ -430,4 +408,48 @@ export class Board {
 
 export function emptyRoster(): Roster {
 	return { title: "", created: new Date().toISOString(), swarm_id: "", channels: {}, members: {} }
+}
+
+function readPostsFile(messagesPath: string): SwarmMessage[] {
+	let raw = ""
+	try {
+		raw = readFileSync(messagesPath, "utf8")
+	} catch {
+		return []
+	}
+	const out: SwarmMessage[] = []
+	for (const line of raw.split("\n")) {
+		if (!line.trim()) continue
+		try {
+			const parsed: unknown = JSON.parse(line)
+			if (isMessage(parsed)) out.push(parsed)
+		} catch {
+			// A torn last line after a crash: skip it, keep the rest.
+		}
+	}
+	return out
+}
+
+function readRosterFile(rosterPath: string): Roster {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(rosterPath, "utf8"))
+		if (isRoster(parsed)) return parsed
+	} catch {
+		// Fall through to an empty roster rather than throw in an event handler.
+	}
+	return emptyRoster()
+}
+
+/**
+ * Read a board without touching it.
+ *
+ * The TUI half uses this when the RPC path is unavailable (a terminal attached to
+ * a server whose plugin RPC route is unreachable, or a plugin-version mismatch):
+ * the board is the contract, so reading the files directly is the honest fallback
+ * rather than showing an empty card. Returns undefined when no swarm exists.
+ */
+export function readBoard(directory: string, boardDir = ".opencode/swarm"): { roster: Roster; posts: SwarmMessage[] } | undefined {
+	const dir = join(directory, boardDir)
+	if (!existsSync(dir)) return undefined
+	return { roster: readRosterFile(join(dir, "members.json")), posts: readPostsFile(join(dir, "board.jsonl")) }
 }

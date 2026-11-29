@@ -175,6 +175,9 @@ until somebody calls on it. A port of Antigravity's `/swarm` control plane.
 - `/swarm <task>` starts it, `/swarm board` prints the last posts, `/swarm stop`
   kills the workers. `swarm_start` is the tool form, for drivers that cannot type
   a slash command.
+- The TUI half adds a sidebar card (roster, states, unread), a prompt-footer
+  summary, and a fullscreen board route with a roster pane, a feed pane and the
+  selected post — plus palette commands to open it, refresh it, or stop the swarm.
 - Tools under the `swarm` namespace: `swarm` (`add`, `status`, `kill`, `model`,
   `models`, `title`, `channel`), `post_message`, `read_board`, `swarm_wait`,
   plus `swarm_start` / `swarm_stop`.
