@@ -166,6 +166,34 @@ artifacts the user keeps. Modelled on ZCode's dynamic workflows.
 - Full reference and design guide: [`docs/workflow-plugin.md`](docs/workflow-plugin.md).
 - Short usage summary and limits: `plugins/workflow/README.md`.
 
+### swarm — many agents on one task (`plugins/swarm/`)
+
+Runs several agents on one job through a shared message board: the coordinator
+hands out pieces by name, workers post results, and an idle agent parks for free
+until somebody calls on it. A port of Antigravity's `/swarm` control plane.
+
+- `/swarm <task>` starts it, `/swarm board` prints the last posts, `/swarm stop`
+  kills the workers. `swarm_start` is the tool form, for drivers that cannot type
+  a slash command.
+- The TUI half adds a sidebar card (roster, states, unread), a prompt-footer
+  summary, and a fullscreen board route with a roster pane, a feed pane and the
+  selected post — plus palette commands to open it, refresh it, or stop the swarm.
+- Tools under the `swarm` namespace: `swarm` (`add`, `status`, `kill`, `model`,
+  `models`, `title`, `channel`), `post_message`, `read_board`, `swarm_wait`,
+  plus `swarm_start` / `swarm_stop`.
+- State is two readable files per location — `board.jsonl` (append-only, one
+  `seq` per message) and `members.json` (roster with each member's session, model,
+  wake mode and read cursor). Names match Antigravity's, so boards stay portable.
+- Addressing is the scheduler: `@name` is what wakes a parked member, and
+  `swarm_wait` parks with an honest cursor so a wake is never slept through.
+  Waking uses `session.synthetic`, so agent traffic never looks like the user.
+- `workspace:"share"` gives an author its own git worktree; `tasks`/`n` spawns a
+  numbered group; `model` pins or switches a worker's model keeping its
+  conversation.
+- Needs a session that outlives a turn (TUI or the service): a one-shot
+  `opencode run` exits under its own workers.
+- Full usage, settings and limits: `plugins/swarm/README.md`.
+
 ## Install a plugin for local use
 
 Copy the plugin directory into your OpenCode config (the reference layout is
@@ -178,6 +206,7 @@ cp -r plugins/research ~/.config/opencode/plugins/research
 cp -r plugins/notify ~/.config/opencode/plugins/notify
 cp -r plugins/opencode-go-usage ~/.config/opencode/plugins/opencode-go-usage
 cp -r plugins/workflow ~/.config/opencode/plugins/workflow
+cp -r plugins/swarm ~/.config/opencode/plugins/swarm
 ```
 
 Restart the OpenCode service (`opencode service restart`) so the server half
