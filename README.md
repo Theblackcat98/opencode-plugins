@@ -15,6 +15,9 @@ Drives the agent autonomously until a verifiable objective is reached.
   `/goal status` reports state, `/goal stop` ends it.
 - A watchdog verifies claims: a deterministic check command when `--check`
   is given, otherwise an LLM judge over the transcript.
+- `--check` runs the command you give it **through the system shell**, in the
+  project directory, with a 10-minute timeout and no sandbox. Only pass
+  commands you would run yourself.
 - `goal_complete` / `goal_block` tools let the agent declare completion or
   report being blocked; the verifier arbitrates. They are registered once but
   filtered per model request, so they appear only in the root session that owns
